@@ -8,7 +8,8 @@ repeat what README, `docs/` or the ADRs say: link to them.
 `ingot-mysql`: an addon of [Ingots](https://github.com/ak-ingots/ingots),
 the backend of MySQL of
 [ingot-sql](https://github.com/ak-ingots/ingot-sql) on its driver,
-mysql-connector-python. So far the skeleton; next, its database on the base of ingot-sql.
+mysql-connector-python: its database, `sql.databases.default`, on the base
+and the pool of ingot-sql, and the contract of ingot-sql run against MySQL.
 A library (ADR 0003), Python >= 3.14, part of the
 [ak-ingots](https://github.com/ak-ingots) ecosystem; the meta repository
 `ingots-libs` holds the ecosystem-wide decisions in `docs/adr/`.
@@ -17,7 +18,14 @@ A library (ADR 0003), Python >= 3.14, part of the
 
 - `project.py`: `MysqlProject`, with `MysqlSettingsUnit` and the configs
   `MYSQL_*` (`settings.py`), `MysqlLoggingUnit` (`logging.py`, the
-  logger `ingot_mysql`).
+  logger `ingot_mysql`) and `MysqlSqlUnit` (`sql/`), each on the class of
+  ingot-sql.
+- `sql/databases/`: `MysqlSqlDatabasesUnit`; `base.py`, `MysqlDatabase`,
+  the hooks of the base of ingot-sql on `mysql.connector.aio`;
+  `default.py`, `DefaultMysqlDatabase` on `MYSQL_DEFAULT_*`.
+- `tests/test_server.py` runs the contract of ingot-sql against the MySQL
+  of `docker-compose.yml`; `tests/test_readme.py` the README for
+  consumers.
 - `python -m ingot_mysql` runs the addon on its own (prefix `INGOT`).
 
 ## Commands
@@ -26,10 +34,11 @@ Everything goes through `make` (run `make` alone for the target list); uv
 provides the environments and interpreters.
 
 ```bash
-make check        # what CI runs: lint, test, coverage, wheel-test, cl-check
+make check        # what CI runs: lint, test, coverage, wheel-test, integration, cl-check
 make lint         # black --check, isort --check, flake8, mypy --strict
-make test         # unittest on the working tree
-make coverage     # the same under coverage; fails below 99%
+make test         # unittest on the working tree, the server tests skipped
+make coverage     # the same under coverage, with MySQL in Docker; fails below 99%
+make integration  # tests.test_server against the MySQL of docker-compose.yml
 make wheel-test   # unittest on the built wheel, PYTHONS="3.14 3.15"
 make format       # isort, black
 ```

@@ -8,12 +8,122 @@
 <!-- Links must be absolute: this README also renders on PyPI. -->
 
 MySQL for Ingots applications: the backend of
-[ingot-sql](https://github.com/ak-ingots/ingot-sql), whose databases,
-transactions, statements and errors an application writes against. An addon
-of [Ingots](https://github.com/ak-ingots/ingots).
+[ingot-sql](https://github.com/ak-ingots/ingot-sql) on mysql-connector-python,
+the official driver of MySQL. An application writes against ingot-sql, its
+transactions, statements and errors, and binds MySQL once. An addon of
+[Ingots](https://github.com/ak-ingots/ingots).
 
-**Status:** pre-alpha. The skeleton of the addon: its project, configs,
-settings and logging. Next, its database on the base of ingot-sql.
+**Status:** pre-alpha. The database of MySQL, its pool, and the contract of
+ingot-sql passed against MySQL 8.4.
+
+## For Consumers
+
+### Install
+
+```sh
+uv add ingot-mysql
+```
+
+### Integrate
+
+An application of Ingots has its own configs, settings, logging and project;
+each takes the class of the addon among its bases:
+
+```python
+# app/project.py
+import typing as t
+
+from ingot_mysql import MysqlProject
+from ingot_mysql.logging import MysqlLoggingUnit
+from ingot_mysql.settings import MysqlConfigs, MysqlSettingsUnit
+from ingots.puer import Slot
+
+
+class AppConfigs(MysqlConfigs):
+    pass
+
+
+class AppSettingsUnit(MysqlSettingsUnit):
+    configs = Slot(AppConfigs)
+
+
+class AppLoggingUnit(MysqlLoggingUnit):
+    project: "AppProject"
+
+
+class AppProject(MysqlProject):
+    env_configs_prefix = "APP"
+    settings = Slot(AppSettingsUnit)
+    logging = Slot(AppLoggingUnit)
+```
+
+`MysqlProject` is the `SqlProject` of ingot-sql with MySQL bound: its
+`sql.databases.default` is a `DefaultMysqlDatabase` of the configs
+`MYSQL_DEFAULT_*`. The application runs through its own `__main__.py`:
+
+```python
+# app/__main__.py
+import sys
+
+from ingots.defaults.cli import CommandRunner
+from ingots.defaults.logging import configure_startup_logging
+
+from .project import AppProject
+
+configure_startup_logging()
+sys.exit(CommandRunner(AppProject).run())
+```
+
+```sh
+uv run python -m app settings list    # the configs, MYSQL_* among them
+uv run python -m app logging info     # the loggers, ingot_mysql among them
+```
+
+### Use
+
+The statements, the transactions, the rows and the errors are those of
+ingot-sql, [its README](https://github.com/ak-ingots/ingot-sql#readme) tells
+them:
+
+```python
+db = await self.project.sql.databases.default
+async with db.transaction() as tx:
+    await tx.execute(Sql("INSERT INTO users VALUES ({}, {})", name, age))
+```
+
+MySQL adds a few of its own:
+
+- A value is bound as `%s`, by mysql-connector, which replaces every `%s` of
+  the text, a quoted one too: a `%s` in the text of a statement is refused
+  before the driver; a `%` alone is itself.
+- A lock held by another connection is waited for `MYSQL_DEFAULT_LOCK_TIMEOUT`
+  whole seconds, of a row (`innodb_lock_wait_timeout`) or of a table
+  (`lock_wait_timeout`), then `SqlTransientError`.
+- The rows of `fetch_all` are read from the socket as they come; a block left
+  early reads the rest off it, since a connection of MySQL reads one result
+  at a time.
+- A statement cancelled leaves its connection in the middle of a reply: the
+  connection is closed, the server rolls its transaction back, and another
+  opens when next needed.
+- `tx.connection` is the `MySQLConnectionAbstract` of `mysql.connector.aio`.
+
+### Configs
+
+Set as environment variables with the prefix of the project
+(`APP_MYSQL_DEFAULT_HOST`), in a `--configs-file` or with `--config`.
+
+| Name | Default | Meaning |
+|---|---|---|
+| `SQL_LOGGING_LEVEL` | `INFO` | the level of the logger of ingot-sql, `ingot_sql` |
+| `MYSQL_LOGGING_LEVEL` | `INFO` | the level of the logger of the addon, `ingot_mysql` |
+| `MYSQL_DEFAULT_HOST` | `localhost` | the server |
+| `MYSQL_DEFAULT_PORT` | `3306` | its port |
+| `MYSQL_DEFAULT_USER` | `root` | the user to log in as |
+| `MYSQL_DEFAULT_PASSWORD` | | its password, hidden in the listings |
+| `MYSQL_DEFAULT_DATABASE` | | the database to use; empty, none |
+| `MYSQL_DEFAULT_TIMEOUT` | `10.0` | the seconds to wait to connect |
+| `MYSQL_DEFAULT_LOCK_TIMEOUT` | `50` | the whole seconds to wait for a lock |
+| `MYSQL_DEFAULT_POOL_SIZE` | `5` | the connections of the pool |
 
 ## Development
 

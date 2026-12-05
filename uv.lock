@@ -3,8 +3,8 @@ revision = 5
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'linux'",
-    "python_full_version < '3.15' and sys_platform == 'linux'",
     "python_full_version >= '3.15' and sys_platform == 'darwin'",
+    "python_full_version < '3.15' and sys_platform == 'linux'",
     "python_full_version < '3.15' and sys_platform == 'darwin'",
 ]
 supported-markers = [
@@ -200,7 +200,9 @@ name = "ingot-mysql"
 version = "0.5.0"
 source = { editable = "." }
 dependencies = [
+    { name = "ingot-sql" },
     { name = "ingots" },
+    { name = "mysql-connector-python" },
 ]
 
 [package.dev-dependencies]
@@ -218,7 +220,11 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ingots", specifier = ">=0.39.0,<0.40" }]
+requires-dist = [
+    { name = "ingot-sql", specifier = ">=0.11.0,<0.12" },
+    { name = "ingots", specifier = ">=0.39.0,<0.40" },
+    { name = "mysql-connector-python", specifier = ">=9.5.0,<27" },
+]
 
 [package.metadata.requires-dev]
 changelog = [{ name = "towncrier" }]
@@ -230,6 +236,18 @@ dev = [
     { name = "flake8-pyproject" },
     { name = "isort" },
     { name = "mypy" },
+]
+
+[[package]]
+name = "ingot-sql"
+version = "0.11.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "ingots" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/92/18/1de54f4cbae6b635e4b234cdc05ecfaf37a990c5f6dcf069161ede6260da/ingot_sql-0.11.0.tar.gz", hash = "sha256:b1ca2d68472631ecd3136736e508810f72c17e40aafbc6b73ba690cfef16b3f5", size = 24373, upload-time = "2026-12-05T19:07:42.612Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/65/72/be7178b817fa3e1d575c4b757bb7d22b29500bed6eac98b4eda3ed2df25b/ingot_sql-0.11.0-py3-none-any.whl", hash = "sha256:5e29cc6b95285a3d6edc06ca889993693b6bcd6c7659fc715ed422117cf6e126", size = 27730, upload-time = "2026-12-05T19:07:41.594Z" },
 ]
 
 [[package]]
@@ -452,6 +470,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d0/6f/43edf3be2748d0e40974a5ee046a8bb4c9961a4bdd3e7d5c6dcbf32d1af6/mypy_extensions-1.2.0.tar.gz", hash = "sha256:c6e275a07f1c2fc096b62940452d0eaa3f3af7de45d704787866240a7c6d5a51", size = 6566, upload-time = "2026-11-03T16:26:33.692Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b5/99/7b1adac7e97ce7bbda34792dc6e9b2f5cc5cffd1875883f78a818b2a2687/mypy_extensions-1.2.0-py3-none-any.whl", hash = "sha256:993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768", size = 5114, upload-time = "2026-11-03T16:26:32.731Z" },
+]
+
+[[package]]
+name = "mysql-connector-python"
+version = "26.10.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/a8/655982dc4208de67801442da33604e0c09ee6997aea27fc1d55a605ba8a0/mysql_connector_python-26.10.0.tar.gz", hash = "sha256:cdc02299905b6bc335de396246e751e7c568c8cf61f3abc38c7fec8b0b0c4580", size = 12258481, upload-time = "2026-10-22T11:40:25.453Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ef/54/140d488e72dcc5caecec10826f5a2717fa8054d294584ed4307d675a0e6e/mysql_connector_python-26.10.0-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:cacbbdeb9f159c55621651b0b0468c2a8c627cd4e598fbb012bfacf883bb734b", size = 20008121, upload-time = "2026-10-22T11:39:27.522Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/b9/55b0634077e23ceeeb2433a3dd44999ac6703abbe384cb01c57c9564a93d/mysql_connector_python-26.10.0-cp314-cp314-manylinux_2_28_aarch64.whl", hash = "sha256:8d196364b8f39076a23b3e6ccf3c33e16b1bc53e028aa64778e5b3a0369f8a0f", size = 21732531, upload-time = "2026-10-22T11:39:29.906Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/17/9ae0959cfb06cb97a718e4c39b78404d264a254c1b11045bc98c6790f9c2/mysql_connector_python-26.10.0-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:4e586dd1b2906363a490c23c60e95857e0aa075f7b7bf7eed7d92afa7efba122", size = 21544085, upload-time = "2026-10-22T11:39:31.895Z" },
+    { url = "https://files.pythonhosted.org/packages/91/24/7b2f91476ae6c182f69854dd8d12c51c2e11c5b887b8f85b48b1c9394159/mysql_connector_python-26.10.0-py2.py3-none-any.whl", hash = "sha256:85643c8a38b7d089ed30b270d842b96a2529354eebea4aa4d8e4755a630487e8", size = 480854, upload-time = "2026-10-22T11:39:36.248Z" },
 ]
 
 [[package]]

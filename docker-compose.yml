@@ -1,0 +1,15 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: ingot
+      MYSQL_USER: ingot
+      MYSQL_PASSWORD: "p@ss:w/rd"
+    ports:
+      - "127.0.0.1:${INGOT_MYSQL_TEST_PORT:-13306}:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uingot", "-pp@ss:w/rd"]
+      interval: 1s
+      timeout: 5s
+      retries: 90
