@@ -1,19 +1,19 @@
-"""The logging unit of the defaults with the logger of the addon."""
+"""The logging unit of ingot-sql with the logger of the addon."""
 
 __all__ = ("MysqlLoggingUnit",)
 
 import typing as t
 
-from ingots.defaults.logging import LoggingUnit
+from ingot_sql.logging import SqlLoggingUnit
 
 if t.TYPE_CHECKING:
     from .project import MysqlProject
 
 
-class MysqlLoggingUnit(LoggingUnit):
+class MysqlLoggingUnit(SqlLoggingUnit):
     """
-    The logging unit, with the logger of the addon, ``ingot_mysql``, at
-    ``MYSQL_LOGGING_LEVEL``.
+    The logging unit of ingot-sql, with the logger of the addon,
+    ``ingot_mysql``, at ``MYSQL_LOGGING_LEVEL``.
     """
 
     project: "MysqlProject"

@@ -5,13 +5,15 @@ import typing as t
 import unittest
 from unittest import mock
 
-from ingots.defaults import Project
+from ingot_sql.project import SqlProject
 from ingots.defaults.cli import CommandRunner
 
 import ingot_mysql
 from ingot_mysql.__main__ import main
 from ingot_mysql.logging import MysqlLoggingUnit
 from ingot_mysql.settings import MysqlConfigs, MysqlSettingsUnit
+from ingot_mysql.sql import MysqlSqlUnit
+from ingot_mysql.sql.databases import DefaultMysqlDatabase, MysqlSqlDatabasesUnit
 
 
 class ProjectTestCase(unittest.TestCase):
@@ -29,11 +31,15 @@ class ProjectTestCase(unittest.TestCase):
             ).run()
         return code, out.getvalue()
 
-    def test_the_project_extends_the_defaults(self) -> None:
-        self.assertTrue(issubclass(ingot_mysql.MysqlProject, Project))
-        self.assertIs(ingot_mysql.MysqlProject.settings.cls, MysqlSettingsUnit)
-        self.assertIs(ingot_mysql.MysqlProject.logging.cls, MysqlLoggingUnit)
+    def test_the_project_extends_that_of_ingot_sql(self) -> None:
+        project = ingot_mysql.MysqlProject
+        self.assertTrue(issubclass(project, SqlProject))
+        self.assertIs(project.settings.cls, MysqlSettingsUnit)
+        self.assertIs(project.logging.cls, MysqlLoggingUnit)
         self.assertIs(MysqlSettingsUnit.configs.cls, MysqlConfigs)
+        self.assertIs(project.sql.cls, MysqlSqlUnit)
+        self.assertIs(MysqlSqlUnit.databases.cls, MysqlSqlDatabasesUnit)
+        self.assertIs(MysqlSqlDatabasesUnit.default.cls, DefaultMysqlDatabase)
 
     def test_the_configs_of_the_addon_are_read(self) -> None:
         os.environ["INGOT_MYSQL_LOGGING_LEVEL"] = "debug"
