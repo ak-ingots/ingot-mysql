@@ -9,7 +9,8 @@ repeat what README, `docs/` or the ADRs say: link to them.
 the backend of MySQL of
 [ingot-sql](https://github.com/ak-ingots/ingot-sql) on its driver,
 mysql-connector-python: its database, `sql.databases.default`, on the base
-and the pool of ingot-sql, and the contract of ingot-sql run against MySQL.
+and the pool of ingot-sql, `MysqlTemplate`, the `BaseSqlTemplate` of MySQL, and the
+contract of ingot-sql run against MySQL.
 A library (ADR 0003), Python >= 3.14, part of the
 [ak-ingots](https://github.com/ak-ingots) ecosystem; the meta repository
 `ingots-libs` holds the ecosystem-wide decisions in `docs/adr/`.
@@ -23,7 +24,11 @@ A library (ADR 0003), Python >= 3.14, part of the
 - `sql/databases/`: `MysqlSqlDatabasesUnit`; `base.py`, `MysqlDatabase`,
   the hooks of the base of ingot-sql on `mysql.connector.aio`;
   `default.py`, `DefaultMysqlDatabase` on `MYSQL_DEFAULT_*`.
-- `tests/test_server.py` runs the contract of ingot-sql against the MySQL
+- `sql/queries/`: `MysqlQueriesUnit`, `db.queries` of a database;
+  `data.py`, the marker `Mysql` and `MysqlStatement`; `template.py`,
+  `MysqlTemplate`.
+- `tests/test_queries.py` the statements built, with no server;
+  `tests/test_server.py` runs the contract of ingot-sql against the MySQL
   of `docker-compose.yml`; `tests/test_readme.py` the README for
   consumers.
 - `python -m ingot_mysql` runs the addon on its own (prefix `INGOT`).
@@ -120,7 +125,7 @@ Of this package:
   `logging.py`); a class takes the prefix `Mysql`, so that an application
   imports it under its own name.
 - The package mirrors the place it fills in the tree of ingot-sql: its
-  database in `sql/databases/`.
+  database in `sql/databases/`, its queries in `sql/queries/`.
 
 ## Design
 
@@ -129,4 +134,5 @@ ships contract tests that its consumers run (ADR 0005); design principles in
 ADR 0006. The settings it extends are documented in `ingots`:
 `docs/defaults/settings.md` and `docs/defaults/addon.md`.
 The design of the databases and their backends is
-`docs/design/sql-databases/` of the meta repository.
+`docs/design/sql-databases/` of the meta repository, that of the statements
+`docs/design/sql-layer/`.

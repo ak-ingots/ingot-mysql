@@ -1,14 +1,8 @@
-"""The database of MySQL without a server: its errors and its statements."""
+"""The database of MySQL without a server: its errors."""
 
 import unittest
 
-from ingot_sql.sql import (
-    Sql,
-    SqlDatabaseError,
-    SqlIntegrityError,
-    SqlStatementError,
-    SqlTransientError,
-)
+from ingot_sql.sql import SqlDatabaseError, SqlIntegrityError, SqlTransientError
 from mysql.connector import errors
 
 from ingot_mysql.sql.databases import DefaultMysqlDatabase
@@ -52,19 +46,3 @@ class TranslateErrorTestCase(unittest.TestCase):
                 translated = self.translate(error)
                 self.assertIs(type(translated), SqlDatabaseError)
                 self.assertEqual(translated.code, code)
-
-
-class CompileTestCase(unittest.TestCase):
-    def test_the_values_are_bound_by_the_style_of_the_driver(self) -> None:
-        sql = Sql("SELECT name FROM users WHERE name LIKE 'a%' AND age >= {}", 18)
-        statement = create_database().compile(sql)
-        self.assertEqual(
-            (statement.text, statement.values),
-            ("SELECT name FROM users WHERE name LIKE 'a%' AND age >= %s", (18,)),
-        )
-
-    def test_a_percent_s_of_the_text_is_refused(self) -> None:
-        sql = Sql("SELECT '%s', {}", 1)
-        with self.assertRaises(SqlStatementError) as caught:
-            create_database().compile(sql)
-        self.assertIs(caught.exception.sql, sql)

@@ -15,8 +15,11 @@ from ingot_sql.sql import (
     Statement,
 )
 from ingot_sql.sql.databases import BaseSqlDatabase
+from ingots.puer import Slot
 from mysql.connector import errors
 from mysql.connector.aio.abstracts import MySQLConnectionAbstract
+
+from ..queries import Mysql, MysqlQueriesUnit
 
 Connection: t.TypeAlias = MySQLConnectionAbstract
 
@@ -27,13 +30,15 @@ INTEGRITY: t.Final = frozenset({1062, 1048, 1451, 1452, 3819})
 TRANSIENT: t.Final = frozenset({1205, 1213, 2003, 2006, 2013, 2055, 4031})
 
 
-class MysqlDatabase(BaseSqlDatabase[Connection]):
+class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
     """
     A database of MySQL on mysql-connector-python, ``mysql.connector.aio``:
     the pool of ingot-sql of its connections, each in autocommit out of a
     transaction, a transaction begun by ``START TRANSACTION``. A lock held
     by another connection is waited for :meth:`_get_lock_timeout` seconds,
-    then ``SqlTransientError``.
+    then ``SqlTransientError``. Its ``queries``, a
+    :class:`~ingot_mysql.sql.queries.MysqlQueriesUnit`, give the
+    ``BaseSqlTemplate`` of MySQL.
 
     It takes its settings from the hooks, which a subclass implements:
     :meth:`_get_host`, :meth:`_get_port`, :meth:`_get_user`,
@@ -42,6 +47,8 @@ class MysqlDatabase(BaseSqlDatabase[Connection]):
     """
 
     ROWS_A_BATCH: t.ClassVar[int] = 100
+
+    queries = Slot(MysqlQueriesUnit)
 
     _broken: set[int]
 
@@ -93,20 +100,6 @@ class MysqlDatabase(BaseSqlDatabase[Connection]):
         raise NotImplementedError(f"{type(self).__qualname__}._get_lock_timeout")
 
     @t.override
-    def _escape_literal(self, text: str) -> str:
-        # mysql-connector replaces every %s of the text, by a regular
-        # expression, a quoted one too, and knows no escape for it
-        if "%s" in text:
-            raise ValueError(
-                "a %s of the text, read by mysql-connector as a placeholder"
-            )
-        return text
-
-    @t.override
-    def _get_placeholder(self, number: int) -> str:
-        return "%s"
-
-    @t.override
     def _is_reusable(self, connection: Connection) -> bool:
         # a statement cut by a cancellation leaves the protocol in the
         # middle of a reply; the server rolls its transaction back when the
@@ -134,7 +127,9 @@ class MysqlDatabase(BaseSqlDatabase[Connection]):
             await connection.rollback()
 
     @t.override
-    async def _execute(self, connection: Connection, statement: Statement) -> int:
+    async def _execute(
+        self, connection: Connection, statement: Statement[Mysql, t.Any]
+    ) -> int:
         try:
             async with await connection.cursor() as cursor:
                 await cursor.execute(statement.text, statement.values)
@@ -145,7 +140,7 @@ class MysqlDatabase(BaseSqlDatabase[Connection]):
 
     @t.override
     async def _fetch_all(
-        self, connection: Connection, statement: Statement
+        self, connection: Connection, statement: Statement[Mysql, t.Any]
     ) -> AsyncGenerator[tuple[t.Any, ...]]:
         try:
             # unbuffered: the rows read from the socket a batch at a time;
@@ -161,7 +156,7 @@ class MysqlDatabase(BaseSqlDatabase[Connection]):
 
     @t.override
     async def _fetch_one(
-        self, connection: Connection, statement: Statement
+        self, connection: Connection, statement: Statement[Mysql, t.Any]
     ) -> tuple[t.Any, ...] | None:
         try:
             # unbuffered, so that one row is held; the rest is read off the

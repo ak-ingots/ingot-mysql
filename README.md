@@ -13,8 +13,8 @@ the official driver of MySQL. An application writes against ingot-sql, its
 transactions, statements and errors, and binds MySQL once. An addon of
 [Ingots](https://github.com/ak-ingots/ingots).
 
-**Status:** pre-alpha. The database of MySQL, its pool, and the contract of
-ingot-sql passed against MySQL 8.4.
+**Status:** pre-alpha. The database of MySQL, its pool, the `BaseSqlTemplate`
+of its statements, and the contract of ingot-sql passed against MySQL 8.4.
 
 ## For Consumers
 
@@ -83,19 +83,38 @@ uv run python -m app logging info     # the loggers, ingot_mysql among them
 
 The statements, the transactions, the rows and the errors are those of
 ingot-sql, [its README](https://github.com/ak-ingots/ingot-sql#readme) tells
-them:
+them. A statement is built from a template of MySQL, `MysqlTemplate`,
+declared once, then run by a transaction:
 
 ```python
+from ingot_mysql.sql.queries import MysqlTemplate
+from ingot_sql.sql import SqlName
+
+ADD_USER = MysqlTemplate("INSERT INTO {} (name, age) VALUES ({}, {})")
+
 db = await self.project.sql.databases.default
+statement = ADD_USER.build(SqlName("users"), name, age)
 async with db.transaction() as tx:
-    await tx.execute(Sql("INSERT INTO users VALUES ({}, {})", name, age))
+    await tx.execute(statement)
 ```
+
+The statement is a `MysqlStatement`: mypy refuses one of another dialect, run
+or given as a fragment. Code written once for any backend takes the same
+`BaseSqlTemplate` from the database, `db.queries.create_template(text)`.
+
+**The text of a template is code of its author alone.** Give the data of
+outside as params, the names as `SqlName`, never by an f-string or a
+concatenation: mypy takes any `str` for a `LiteralString`, and the check of a
+template catches slips, not those. Test each new template on a real database.
 
 MySQL adds a few of its own:
 
-- A value is bound as `%s`, by mysql-connector, which replaces every `%s` of
-  the text, a quoted one too: a `%s` in the text of a statement is refused
-  before the driver; a `%` alone is itself.
+- A value is bound as `%s`, escaped into the text by mysql-connector.
+- A template holding a `#` or a `%` is refused, a quote or a comment too:
+  modulo is `MOD()`, a literal or a pattern of `LIKE` is a value.
+- A name is quoted by backticks, a backtick of it doubled. A name holding
+  `%s`, which mysql-connector replaces even in quotes, is refused; another `%`
+  is itself. A NUL character in a name is refused.
 - A lock held by another connection is waited for `MYSQL_DEFAULT_LOCK_TIMEOUT`
   whole seconds, of a row (`innodb_lock_wait_timeout`) or of a table
   (`lock_wait_timeout`), then `SqlTransientError`.
