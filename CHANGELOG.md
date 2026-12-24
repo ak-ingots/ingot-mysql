@@ -5,6 +5,10 @@ are the previous implementation.
 
 <!-- towncrier release notes start -->
 
+## [0.8.0] - 2026-12-24
+### Changed
+- On ingots 0.40 and ingot-sql 0.14.
+
 ## [0.7.0] - 2026-12-11
 ### Changed
 - **Breaking:** moved to the statements of `ingot-sql` 0.13: the database no
