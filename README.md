@@ -13,8 +13,8 @@ the official driver of MySQL. An application writes against ingot-sql, its
 transactions, statements and errors, and binds MySQL once. An addon of
 [Ingots](https://github.com/ak-ingots/ingots).
 
-**Status:** pre-alpha. The database of MySQL, its pool, the `BaseSqlTemplate`
-of its statements, and the contract of ingot-sql passed against MySQL 8.4.
+**Status:** pre-alpha. The database of MySQL, its pool, the queries unit of its
+statements, and the contract of ingot-sql passed against MySQL 8.4.
 
 ## For Consumers
 
@@ -83,38 +83,49 @@ uv run python -m app logging info     # the loggers, ingot_mysql among them
 
 The statements, the transactions, the rows and the errors are those of
 ingot-sql, [its README](https://github.com/ak-ingots/ingot-sql#readme) tells
-them. A statement is built from a template of MySQL, `MysqlTemplate`,
-declared once, then run by a transaction:
+them. A statement is a text made once, `Statement`, then bound to the values of
+each call and run by a transaction. Code of MySQL alone writes the text as
+mysql-connector takes it:
 
 ```python
-from ingot_mysql.sql.queries import MysqlTemplate
-from ingot_sql.sql import SqlName
+from ingot_mysql.sql.databases import MysqlDatabase
+from ingot_mysql.sql.queries import MysqlStatement
+from ingot_sql.sql import SqlIntegrityError, Statement
 
-ADD_USER = MysqlTemplate("INSERT INTO {} (name, age) VALUES ({}, {})")
+ADD_USER: MysqlStatement[str, int] = Statement(
+    "INSERT INTO users (name, age) VALUES (%s, %s)"
+)
 
-db = await self.project.sql.databases.default
-statement = ADD_USER.build(SqlName("users"), name, age)
-async with db.transaction() as tx:
-    await tx.execute(statement)
+
+async def add_user(db: MysqlDatabase, name: str, age: int) -> bool:
+    try:
+        async with db.transaction() as tx:
+            await tx.execute(ADD_USER.bind(name, age))
+    except SqlIntegrityError:
+        return False  # the name is taken
+    return True
 ```
 
-The statement is a `MysqlStatement`: mypy refuses one of another dialect, run
-or given as a fragment. Code written once for any backend takes the same
-`BaseSqlTemplate` from the database, `db.queries.create_template(text)`.
+mypy refuses a statement of another dialect, one not bound, and values of
+another type or number. The error is caught around the block of the
+transaction, never within it. Code written once for any backend takes the
+marks and the names from the database, `db.queries.generate_placeholders()`
+and `db.queries.quote_name(name)`.
 
-**The text of a template is code of its author alone.** Give the data of
-outside as params, the names as `SqlName`, never by an f-string or a
-concatenation: mypy takes any `str` for a `LiteralString`, and the check of a
-template catches slips, not those. Test each new template on a real database.
+What is of MySQL:
 
-MySQL adds a few of its own:
-
-- A value is bound as `%s`, escaped into the text by mysql-connector.
-- A template holding a `#` or a `%` is refused, a quote or a comment too:
-  modulo is `MOD()`, a literal or a pattern of `LIKE` is a value.
-- A name is quoted by backticks, a backtick of it doubled. A name holding
-  `%s`, which mysql-connector replaces even in quotes, is refused; another `%`
-  is itself. A NUL character in a name is refused.
+- The mark of a value is `%s`. A literal `%` of a text is written once, `%`, but
+  no literal `%s` stands beside values: mysql-connector takes it for a mark,
+  within quotes too, and `%%s` does not escape it. Bind the format as a value,
+  or write `%S` for the seconds of a time.
+- A name is quoted by backticks, a backtick of it doubled, by
+  `db.queries.quote_name`. A name holding `%s`, which mysql-connector replaces
+  even in quotes, is refused, and a NUL character too: `SqlStatementError`.
+- A mark is never put in quotes: `WHERE name = %s` is right,
+  `WHERE name = '%s'` is wrong, an injection. mysql-connector puts the value
+  into the text itself and quotes a string, so the value gets out of the
+  quotes written around its mark. A pattern is a value too, `LIKE %s`, bound
+  as `"a%"`.
 - A lock held by another connection is waited for `MYSQL_DEFAULT_LOCK_TIMEOUT`
   whole seconds, of a row (`innodb_lock_wait_timeout`) or of a table
   (`lock_wait_timeout`), then `SqlTransientError`.

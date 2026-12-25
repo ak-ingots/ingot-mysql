@@ -9,10 +9,10 @@ from collections.abc import AsyncGenerator
 
 import mysql.connector.aio
 from ingot_sql.sql import (
+    BoundStatement,
     SqlDatabaseError,
     SqlIntegrityError,
     SqlTransientError,
-    Statement,
 )
 from ingot_sql.sql.databases import BaseSqlDatabase
 from ingots.puer import Slot
@@ -37,8 +37,8 @@ class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
     transaction, a transaction begun by ``START TRANSACTION``. A lock held
     by another connection is waited for :meth:`_get_lock_timeout` seconds,
     then ``SqlTransientError``. Its ``queries``, a
-    :class:`~ingot_mysql.sql.queries.MysqlQueriesUnit`, give the
-    ``BaseSqlTemplate`` of MySQL.
+    :class:`~ingot_mysql.sql.queries.MysqlQueriesUnit`, give the marks and the
+    names of MySQL.
 
     It takes its settings from the hooks, which a subclass implements:
     :meth:`_get_host`, :meth:`_get_port`, :meth:`_get_user`,
@@ -128,7 +128,7 @@ class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
 
     @t.override
     async def _execute(
-        self, connection: Connection, statement: Statement[Mysql, t.Any]
+        self, connection: Connection, statement: BoundStatement[Mysql]
     ) -> int:
         try:
             async with await connection.cursor() as cursor:
@@ -140,7 +140,7 @@ class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
 
     @t.override
     async def _fetch_all(
-        self, connection: Connection, statement: Statement[Mysql, t.Any]
+        self, connection: Connection, statement: BoundStatement[Mysql]
     ) -> AsyncGenerator[tuple[t.Any, ...]]:
         try:
             # unbuffered: the rows read from the socket a batch at a time;
@@ -156,7 +156,7 @@ class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
 
     @t.override
     async def _fetch_one(
-        self, connection: Connection, statement: Statement[Mysql, t.Any]
+        self, connection: Connection, statement: BoundStatement[Mysql]
     ) -> tuple[t.Any, ...] | None:
         try:
             # unbuffered, so that one row is held; the rest is read off the

@@ -49,14 +49,17 @@ class ReadmeTestCase(unittest.TestCase):
         paths = [path for path, _ in FILE.findall(self.readme)]
         self.assertEqual(paths, ["app/project.py", "app/__main__.py"])
 
-    def test_the_statements_are_built_before_they_are_run(self) -> None:
-        self.assertRegex(self.readme, r"MysqlTemplate\b|queries\.create_template\(")
-        self.assertIn(".build(", self.readme)
-        self.assertNotIn("db.compile", self.readme)
+    def test_the_statements_are_prepared_then_bound(self) -> None:
+        self.assertIn(".bind(", self.readme)
         self.assertNotRegex(
             self.readme,
-            r"tx\.(execute|fetch_one|fetch_all)\((MysqlTemplate|BaseSqlTemplate)\b",
+            r"MysqlTemplate|BaseSqlTemplate|create_template|(?<!Base)SqlName\b",
         )
+
+    def test_a_mark_is_shown_right_in_quotes_wrong_and_a_pattern_a_value(self) -> None:
+        for shown in ("WHERE name = %s", "WHERE name = '%s'", "LIKE %s"):
+            with self.subTest(shown):
+                self.assertIn(shown, self.readme)
 
     def test_the_commands_run(self) -> None:
         commands = COMMAND.findall(self.readme)
