@@ -9,8 +9,8 @@ repeat what README, `docs/` or the ADRs say: link to them.
 the backend of MySQL of
 [ingot-sql](https://github.com/ak-ingots/ingot-sql) on its driver,
 mysql-connector-python: its database, `sql.databases.default`, on the base
-and the pool of ingot-sql, `MysqlTemplate`, the `BaseSqlTemplate` of MySQL, and the
-contract of ingot-sql run against MySQL.
+and the pool of ingot-sql, its queries unit (the marks and the names of
+MySQL), and the contract of ingot-sql run against MySQL.
 A library (ADR 0003), Python >= 3.14, part of the
 [ak-ingots](https://github.com/ak-ingots) ecosystem; the meta repository
 `ingots-libs` holds the ecosystem-wide decisions in `docs/adr/`.
@@ -24,9 +24,9 @@ A library (ADR 0003), Python >= 3.14, part of the
 - `sql/databases/`: `MysqlSqlDatabasesUnit`; `base.py`, `MysqlDatabase`,
   the hooks of the base of ingot-sql on `mysql.connector.aio`;
   `default.py`, `DefaultMysqlDatabase` on `MYSQL_DEFAULT_*`.
-- `sql/queries/`: `MysqlQueriesUnit`, `db.queries` of a database;
-  `data.py`, the marker `Mysql` and `MysqlStatement`; `template.py`,
-  `MysqlTemplate`.
+- `sql/queries/`: the marker `Mysql`, `MysqlStatement` and
+  `MysqlQueriesUnit`, `db.queries` of a database: the mark `%s`, names in
+  backticks, `%s` refused in a name.
 - `tests/test_queries.py` the statements built, with no server;
   `tests/test_server.py` runs the contract of ingot-sql against the MySQL
   of `docker-compose.yml`; `tests/test_readme.py` the README for

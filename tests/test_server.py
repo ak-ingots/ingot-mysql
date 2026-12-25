@@ -14,8 +14,8 @@ from collections.abc import AsyncIterator
 import mysql.connector.aio
 from ingot_sql.project import SqlProject
 from ingot_sql.sql import (
+    BoundStatement,
     SqlDatabaseError,
-    SqlName,
     SqlTransientError,
     Statement,
 )
@@ -23,7 +23,9 @@ from ingot_sql.testing.contracts import SqlDatabaseContract
 from ingots.testing import ProjectFixture, ProjectTestCase
 
 from ingot_mysql import MysqlProject
-from ingot_mysql.sql.queries import MysqlTemplate
+from ingot_mysql.sql.queries import Mysql
+
+from .names import Name
 
 PORT = os.environ.get("INGOT_MYSQL_TEST_PORT", "")
 CONFIGS: t.Final = {
@@ -35,6 +37,8 @@ CONFIGS: t.Final = {
     "MYSQL_DEFAULT_LOCK_TIMEOUT": "1",
     "MYSQL_DEFAULT_POOL_SIZE": "2",
 }
+SLEEP: t.Final = BoundStatement[Mysql](text="SELECT SLEEP(5)")
+ONE: t.Final = BoundStatement[Mysql](text="SELECT 1")
 
 
 @unittest.skipUnless(PORT, "no MySQL: run make integration")
@@ -67,12 +71,9 @@ class MysqlDatabaseTestCase(SqlDatabaseContract, ProjectTestCase):
     async def test_a_cancelled_statement_leaves_no_connection_broken(self) -> None:
         db = self.db
 
-        query = MysqlTemplate("SELECT SLEEP(5)").build()
-        one = MysqlTemplate("SELECT 1").build()
-
         async def sleep() -> None:
             async with db.transaction() as tx:
-                await tx.execute(query)
+                await tx.execute(SLEEP)
 
         for _ in range(3):  # more than the pool
             task = asyncio.create_task(sleep())
@@ -82,16 +83,13 @@ class MysqlDatabaseTestCase(SqlDatabaseContract, ProjectTestCase):
                 await task
         for _ in range(3):
             async with db.transaction() as tx:
-                self.assertEqual(await tx.fetch_one(one), (1,))
+                self.assertEqual(await tx.fetch_one(ONE), (1,))
 
     async def test_a_cancelled_read_leaves_no_connection_broken(self) -> None:
         db = self.db
 
-        query = MysqlTemplate("SELECT SLEEP(5)").build()
-        one = MysqlTemplate("SELECT 1").build()
-
         async def read() -> None:
-            async with db.transaction() as tx, tx.fetch_all(query) as rows:
+            async with db.transaction() as tx, tx.fetch_all(SLEEP) as rows:
                 async for _ in rows:
                     pass
 
@@ -101,19 +99,16 @@ class MysqlDatabaseTestCase(SqlDatabaseContract, ProjectTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         async with db.transaction() as tx:
-            self.assertEqual(await tx.fetch_one(one), (1,))
+            self.assertEqual(await tx.fetch_one(ONE), (1,))
 
     async def test_a_cancelled_read_of_a_row_leaves_no_connection_broken(
         self,
     ) -> None:
         db = self.db
 
-        query = MysqlTemplate("SELECT SLEEP(5)").build()
-        one = MysqlTemplate("SELECT 1").build()
-
         async def read() -> None:
             async with db.transaction() as tx:
-                await tx.fetch_one(query)
+                await tx.fetch_one(SLEEP)
 
         task = asyncio.create_task(read())
         await asyncio.sleep(0.1)
@@ -121,7 +116,7 @@ class MysqlDatabaseTestCase(SqlDatabaseContract, ProjectTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         async with db.transaction() as tx:
-            self.assertEqual(await tx.fetch_one(one), (1,))
+            self.assertEqual(await tx.fetch_one(ONE), (1,))
 
     async def test_the_database_tells_its_server(self) -> None:
         self.assertEqual(
@@ -131,16 +126,12 @@ class MysqlDatabaseTestCase(SqlDatabaseContract, ProjectTestCase):
 
 @unittest.skipUnless(PORT, "no MySQL: run make integration")
 class StatementServerTestCase(ProjectTestCase):
-    """The server reads a statement built as its template tells."""
+    """What the server reads of a statement written for the connector."""
 
     server = ProjectFixture(MysqlProject, configs=CONFIGS)
 
-    async def fetch(self, statement: Statement[t.Any]) -> tuple[t.Any, ...] | None:
-        db = await self.server.sql.databases.default
-        async with db.transaction() as tx:
-            return await tx.fetch_one(statement)
-
     async def test_a_hostile_value_comes_back_as_it_was_sent(self) -> None:
+        db = await self.server.sql.databases.default
         for value in (
             "' OR 1=1 -- ",
             '" OR 1=1 # ',
@@ -152,8 +143,6 @@ class StatementServerTestCase(ProjectTestCase):
             "*/ /*! 2 */",
             "`",
             "%s %s %",
-            "{} {{",
-            "? :a @a $$",
             "é € \U0001f600",
             "",
             b"\xff\x00'\\%s",
@@ -161,12 +150,16 @@ class StatementServerTestCase(ProjectTestCase):
             -(2**63),
         ):
             with self.subTest(value=value):
-                statement = MysqlTemplate("SELECT {}, {}").build(value, "after")
-                self.assertEqual(await self.fetch(statement), (value, "after"))
+                bound = BoundStatement[Mysql](
+                    text="SELECT %s, %s", values=(value, "after")
+                )
+                async with db.transaction() as tx:
+                    self.assertEqual(await tx.fetch_one(bound), (value, "after"))
 
-    async def test_a_hostile_name_goes_round_trip(self) -> None:
+    async def test_a_hostile_name_is_the_one_name_on_the_server(self) -> None:
         db = await self.server.sql.databases.default
-        for name in (
+        quote = db.queries.quote_name
+        for text in (
             'a"b',
             "a'b",
             "a`b",
@@ -174,6 +167,8 @@ class StatementServerTestCase(ProjectTestCase):
             "x`, 2 --",
             "a\\",
             "10% %d",
+            "%%",
+            "%(a)s",
             "a?b",
             "{} {x}",
             "a # b",
@@ -182,34 +177,78 @@ class StatementServerTestCase(ProjectTestCase):
             "a;b $$",
             "é € b",
         ):
-            with self.subTest(name):
-                table, column = SqlName(name), SqlName(name)
-                drop = MysqlTemplate("DROP TABLE IF EXISTS {}").build(table)
-                create = MysqlTemplate("CREATE TABLE {} ({} TEXT)").build(table, column)
-                insert = MysqlTemplate("INSERT INTO {} ({}) VALUES ({})").build(
-                    table, column, "v"
-                )
-                select = MysqlTemplate("SELECT {} FROM {}").build(column, table)
+            with self.subTest(text):
+                name = Name(text)
+                drop = BoundStatement[t.Any](text=f"DROP TABLE IF EXISTS {quote(name)}")
                 async with db.transaction() as tx:
                     await tx.execute(drop)
-                    await tx.execute(create)
+                    await tx.execute(
+                        BoundStatement(
+                            text=f"CREATE TABLE {quote(name)} ({quote(name)} TEXT)"
+                        )
+                    )
                     try:
-                        await tx.execute(insert)
+                        await tx.execute(
+                            BoundStatement(
+                                text=f"INSERT INTO {quote(name)} ({quote(name)})"
+                                " VALUES (%s)",
+                                values=("v",),
+                            )
+                        )
                         async with await tx.connection.cursor() as cursor:
-                            await cursor.execute(select.text, select.values)
+                            await cursor.execute(
+                                f"SELECT {quote(name)} FROM {quote(name)}"
+                            )
                             self.assertEqual(await cursor.fetchall(), [("v",)])
-                            self.assertEqual(cursor.column_names, (name,))
+                            # the name as the server tells it, not as the same
+                            # quoting reads it back
+                            self.assertEqual(cursor.column_names, (text,))
+                            await cursor.execute(
+                                "SELECT table_name FROM information_schema.tables"
+                                " WHERE table_schema = DATABASE()"
+                            )
+                            tables = [str(row[0]) for row in await cursor.fetchall()]
+                            self.assertIn(text, tables)
                     finally:
                         await tx.execute(drop)
 
-    async def test_the_values_of_a_fragment_are_in_order(self) -> None:
-        difference = MysqlTemplate("{} - {}").build(10, 3)
-        statement = MysqlTemplate("SELECT {}, {}, {}").build(1, difference, "z")
-        self.assertEqual(await self.fetch(statement), (1, 7, "z"))
+    async def test_a_literal_percent_is_written_once(self) -> None:
+        db = await self.server.sql.databases.default
+        text = "SELECT 7 % 4, 'a%b', '%%'"
+        like = Statement[Mysql, str](f"{text}, 'abc' LIKE %s").bind("a%")
+        plain = Statement[Mysql](text).bind()
+        async with db.transaction() as tx:
+            self.assertEqual(await tx.fetch_one(like), (3, "a%b", "%%", 1))
+            self.assertEqual(await tx.fetch_one(plain), (3, "a%b", "%%"))
 
-    async def test_a_statement_written_by_hand_runs(self) -> None:
-        statement: Statement[t.Any] = Statement("SELECT %s", ("bee",))
-        self.assertEqual(await self.fetch(statement), ("bee",))
+    async def test_a_format_holding_a_mark_is_a_value(self) -> None:
+        db = await self.server.sql.databases.default
+        formatted = Statement[Mysql, str, str]("SELECT TIME_FORMAT('10:11:12', %s), %s")
+        async with db.transaction() as tx:
+            self.assertEqual(
+                await tx.fetch_one(formatted.bind("%H:%i:%s", "bee")),
+                ("10:11:12", "bee"),
+            )
+
+    async def test_a_value_refused_by_the_server_is_not_in_the_error(self) -> None:
+        db = await self.server.sql.databases.default
+        create = BoundStatement[Mysql](text="CREATE TEMPORARY TABLE leak (n INT)")
+        insert = Statement[Mysql, str]("INSERT INTO leak VALUES (%s)").bind("s3cret")
+        with self.assertRaises(SqlDatabaseError) as caught:
+            async with db.transaction() as tx:
+                await tx.execute(create)
+                await tx.execute(insert)
+        # the server tells it, in the cause alone
+        self.assertIn("s3cret", str(caught.exception.__cause__))
+        self.assertNotIn("s3cret", repr(caught.exception))
+
+    async def test_a_value_the_driver_cannot_bind_is_a_database_error(self) -> None:
+        db = await self.server.sql.databases.default
+        with self.assertRaises(SqlDatabaseError):
+            async with db.transaction() as tx:
+                await tx.execute(
+                    BoundStatement[Mysql](text="SELECT %s", values=(object(),))
+                )
 
 
 @unittest.skipUnless(PORT, "no MySQL: run make integration")
