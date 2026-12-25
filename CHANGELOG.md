@@ -5,6 +5,13 @@ are the previous implementation.
 
 <!-- towncrier release notes start -->
 
+## [0.9.0] - 2026-12-25
+### Added
+- Added the bootstrap `ingot-mysql/project`, a project on MySQL: its settings, logging and SQL units, the project, an entry point and a test, flat or as a package.
+
+### Changed
+- On ingots 0.41 and ingot-sql 0.15.
+
 ## [0.8.0] - 2026-12-24
 ### Changed
 - On ingots 0.40 and ingot-sql 0.14.
