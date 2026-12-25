@@ -31,6 +31,12 @@ A library (ADR 0003), Python >= 3.14, part of the
   `tests/test_server.py` runs the contract of ingot-sql against the MySQL
   of `docker-compose.yml`; `tests/test_readme.py` the README for
   consumers.
+- `py_bootstrap/`, the domain `ingot-mysql` of `bootstrap`: `project/`
+  (`ingot-mysql/project`), including `ingots/project` and owning its files
+  that differ (`project.py`, `settings.py`, `logging.py`, `sql.py`); the
+  `Params` are those of `ingots.py_bootstrap`; the templates are plain, and
+  no tool of the checks reads them (`*.tmpl`). The domain test goes to
+  `tests/py_bootstrap/`.
 - `python -m ingot_mysql` runs the addon on its own (prefix `INGOT`).
 
 ## Commands

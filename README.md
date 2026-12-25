@@ -144,6 +144,28 @@ Set as environment variables with the prefix of the project
 | `MYSQL_DEFAULT_LOCK_TIMEOUT` | `50` | the whole seconds to wait for a lock |
 | `MYSQL_DEFAULT_POOL_SIZE` | `5` | the connections of the pool |
 
+### Bootstraps
+
+The addon ships the bootstraps of what an application writes, of the domain
+`ingot-mysql` of
+[ak-py-bootstrap](https://ak-py-bootstrap.readthedocs.io/en/stable/);
+the tool needs `ingot-mysql` next to it:
+
+```sh
+uvx --from ak-py-bootstrap --with ingot-mysql bootstrap describe ingot-mysql/project
+```
+
+`ingot-mysql/project` writes the project of an application on MySQL, over
+`ingots/project` (which it includes, with its `--name` and `--parent`): the
+settings, logging and SQL units over those of the addon, the databases unit
+for the others of the application, an entry point and a test. With no name it
+is a flat application; with one, a package:
+
+```sh
+uvx --from ak-py-bootstrap --with ingot-mysql bootstrap build ingot-mysql/project \
+    --name demo-shop --parent shop
+```
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and `make`; uv fetches the
