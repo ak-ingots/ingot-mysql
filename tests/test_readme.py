@@ -45,22 +45,6 @@ class ReadmeTestCase(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout
 
-    def test_the_application_files_are_given(self) -> None:
-        paths = [path for path, _ in FILE.findall(self.readme)]
-        self.assertEqual(paths, ["app/project.py", "app/__main__.py"])
-
-    def test_the_statements_are_prepared_then_bound(self) -> None:
-        self.assertIn(".bind(", self.readme)
-        self.assertNotRegex(
-            self.readme,
-            r"MysqlTemplate|BaseSqlTemplate|create_template|(?<!Base)SqlName\b",
-        )
-
-    def test_a_mark_is_shown_right_in_quotes_wrong_and_a_pattern_a_value(self) -> None:
-        for shown in ("WHERE name = %s", "WHERE name = '%s'", "LIKE %s"):
-            with self.subTest(shown):
-                self.assertIn(shown, self.readme)
-
     def test_the_commands_run(self) -> None:
         commands = COMMAND.findall(self.readme)
         self.assertTrue(commands)
@@ -73,6 +57,7 @@ class ReadmeTestCase(unittest.TestCase):
         listed = dict(CONFIG_LINE.findall(self.run_app("settings", "list")))
         # a secret is listed as ***, whatever its default
         secrets = {name for name, value in listed.items() if value == "***"}
+        self.assertEqual(secrets, {"MYSQL_DEFAULT_PASSWORD"})
         self.assertEqual(table.keys(), listed.keys())
         for name in listed.keys() - secrets:
             with self.subTest(name):

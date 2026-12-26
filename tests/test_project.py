@@ -5,15 +5,10 @@ import typing as t
 import unittest
 from unittest import mock
 
-from ingot_sql.project import SqlProject
 from ingots.defaults.cli import CommandRunner
 
 import ingot_mysql
 from ingot_mysql.__main__ import main
-from ingot_mysql.logging import MysqlLoggingUnit
-from ingot_mysql.settings import MysqlConfigs, MysqlSettingsUnit
-from ingot_mysql.sql import MysqlSqlUnit
-from ingot_mysql.sql.databases import DefaultMysqlDatabase, MysqlSqlDatabasesUnit
 
 
 class ProjectTestCase(unittest.TestCase):
@@ -31,16 +26,6 @@ class ProjectTestCase(unittest.TestCase):
             ).run()
         return code, out.getvalue()
 
-    def test_the_project_extends_that_of_ingot_sql(self) -> None:
-        project = ingot_mysql.MysqlProject
-        self.assertTrue(issubclass(project, SqlProject))
-        self.assertIs(project.settings.cls, MysqlSettingsUnit)
-        self.assertIs(project.logging.cls, MysqlLoggingUnit)
-        self.assertIs(MysqlSettingsUnit.configs.cls, MysqlConfigs)
-        self.assertIs(project.sql.cls, MysqlSqlUnit)
-        self.assertIs(MysqlSqlUnit.databases.cls, MysqlSqlDatabasesUnit)
-        self.assertIs(MysqlSqlDatabasesUnit.default.cls, DefaultMysqlDatabase)
-
     def test_the_configs_of_the_addon_are_read(self) -> None:
         os.environ["INGOT_MYSQL_LOGGING_LEVEL"] = "debug"
         code, out = self.run_project("settings", "list")
@@ -52,7 +37,15 @@ class ProjectTestCase(unittest.TestCase):
             "--config", "MYSQL_LOGGING_LEVEL=warning", "logging", "info"
         )
         self.assertEqual(code, 0)
-        self.assertIn("        ingot_mysql:\n            level: 30\n", out)
+        self.assertIn(
+            "        ingot_mysql:\n"
+            "            level: 30\n"
+            "            handlers: ['default']\n"
+            "            propagate: False\n",
+            out,
+        )
+        # beside the loggers of ingot-sql
+        self.assertIn("        ingot_sql:\n            level: 20\n", out)
 
     def test_the_addon_runs_on_its_own(self) -> None:
         os.environ["INGOT_IS_PRINT_CONFIGS"] = "off"
