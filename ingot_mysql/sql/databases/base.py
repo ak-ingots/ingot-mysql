@@ -4,10 +4,10 @@ __all__ = ("MysqlDatabase",)
 
 import abc
 import asyncio
+import contextlib
 import typing as t
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 
-import mysql.connector.aio
 from ingot_sql.sql import (
     BoundStatement,
     SqlDatabaseError,
@@ -17,17 +17,27 @@ from ingot_sql.sql import (
 from ingot_sql.sql.databases import BaseSqlDatabase
 from ingots.puer import Slot
 from mysql.connector import errors
-from mysql.connector.aio.abstracts import MySQLConnectionAbstract
+from mysql.connector.aio import MySQLConnection
+from mysql.connector.aio.abstracts import (
+    MySQLConnectionAbstract,
+    MySQLCursorAbstract,
+)
 
 from ..queries import Mysql, MysqlQueriesUnit
 
 Connection: t.TypeAlias = MySQLConnectionAbstract
+Cursor: t.TypeAlias = MySQLCursorAbstract
 
 # a unique key, a column not null, a foreign key both ways, a check
 INTEGRITY: t.Final = frozenset({1062, 1048, 1451, 1452, 3819})
-# a lock wait, a deadlock, the server out of reach, gone, or the connection
-# lost, or closed by the server as idle
-TRANSIENT: t.Final = frozenset({1205, 1213, 2003, 2006, 2013, 2055, 4031})
+# a lock wait, a deadlock, the server out of reach, gone or shutting down, or
+# the connection lost, killed, failing, or closed by the server as idle
+TRANSIENT: t.Final = frozenset(
+    {1053, *range(1158, 1162), 1205, 1213, 2003, 2006, 2013, 2055, 3169, 4031}
+)
+# the errors the server sends as it closes the connection: its shutdown, a
+# failure of the network or a packet too large, a KILL, its idle timeout
+CLOSING: t.Final = frozenset({1053, *range(1152, 1162), 3169, 4031})
 
 
 class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
@@ -101,73 +111,93 @@ class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
 
     @t.override
     def _is_reusable(self, connection: Connection) -> bool:
-        # a statement cut by a cancellation leaves the protocol in the
-        # middle of a reply; the server rolls its transaction back when the
-        # connection goes
+        return id(connection) not in self._broken
+
+    @contextlib.contextmanager
+    def _breaking(self, connection: Connection) -> Iterator[None]:
+        """
+        A command that ends by no answer of the server, lost or cut by a
+        cancellation in the middle of a reply, breaks its connection. A broken
+        one takes no other: it would read the reply of the one before.
+        """
         if id(connection) in self._broken:
-            self._broken.discard(id(connection))
-            return False
-        return True
+            raise errors.OperationalError(errno=2013)
+        try:
+            yield
+        except GeneratorExit:  # rows left unread: the cursor has read them off
+            raise
+        except BaseException as error:
+            if not is_answer(error):
+                self._broken.add(id(connection))
+            raise
+
+    @contextlib.asynccontextmanager
+    async def _open_cursor(self, connection: Connection) -> AsyncIterator[Cursor]:
+        # unbuffered: the rows are read from the socket as asked for, the rest
+        # of them read off it when the cursor closes
+        with self._breaking(connection):
+            cursor = await connection.cursor(buffered=False)
+            try:
+                with self._breaking(connection):
+                    yield cursor
+            finally:
+                # in the middle of a reply, to read on fails, and its error
+                # would hide the cancellation
+                if id(connection) not in self._broken:
+                    await cursor.close()
 
     @t.override
     async def _close(self, connection: Connection) -> None:
-        await connection.close()
+        # close() reads the rest of a reply first, of a server that may say
+        # nothing more; the server rolls the transaction back when it goes
+        if id(connection) in self._broken:
+            self._broken.discard(id(connection))
+            await connection.shutdown()
+        else:
+            await connection.close()
 
     @t.override
     async def _begin(self, connection: Connection) -> None:
-        await connection.start_transaction()
+        with self._breaking(connection):
+            await connection.start_transaction()
 
     @t.override
     async def _commit(self, connection: Connection) -> None:
-        await connection.commit()
+        with self._breaking(connection):
+            await connection.commit()
 
     @t.override
     async def _rollback(self, connection: Connection) -> None:
         if id(connection) not in self._broken:
-            await connection.rollback()
+            with self._breaking(connection):
+                await connection.rollback()
 
     @t.override
     async def _execute(
         self, connection: Connection, statement: BoundStatement[Mysql]
     ) -> int:
-        try:
-            async with await connection.cursor() as cursor:
-                await cursor.execute(statement.text, statement.values)
-                return cursor.rowcount
-        except asyncio.CancelledError:
-            self._broken.add(id(connection))
-            raise
+        async with self._open_cursor(connection) as cursor:
+            await cursor.execute(statement.text, statement.values)
+            return cursor.rowcount
 
     @t.override
     async def _fetch_all(
         self, connection: Connection, statement: BoundStatement[Mysql]
     ) -> AsyncGenerator[tuple[t.Any, ...]]:
-        try:
-            # unbuffered: the rows read from the socket a batch at a time;
-            # closed early, the cursor reads the rest of them off it
-            async with await connection.cursor(buffered=False) as cursor:
-                await cursor.execute(statement.text, statement.values)
-                while batch := await cursor.fetchmany(self.ROWS_A_BATCH):
-                    for row in batch:
-                        yield tuple(row)
-        except asyncio.CancelledError:
-            self._broken.add(id(connection))
-            raise
+        async with self._open_cursor(connection) as cursor:
+            await cursor.execute(statement.text, statement.values)
+            while batch := await cursor.fetchmany(self.ROWS_A_BATCH):
+                for row in batch:
+                    yield tuple(row)
 
     @t.override
     async def _fetch_one(
         self, connection: Connection, statement: BoundStatement[Mysql]
     ) -> tuple[t.Any, ...] | None:
-        try:
-            # unbuffered, so that one row is held; the rest is read off the
-            # socket when the cursor closes
-            async with await connection.cursor(buffered=False) as cursor:
-                await cursor.execute(statement.text, statement.values)
-                row = await cursor.fetchone()
-                return None if row is None else tuple(row)
-        except asyncio.CancelledError:
-            self._broken.add(id(connection))
-            raise
+        async with self._open_cursor(connection) as cursor:
+            await cursor.execute(statement.text, statement.values)
+            row = await cursor.fetchone()
+            return None if row is None else tuple(row)
 
     @t.override
     def _translate_error(self, error: Exception) -> SqlDatabaseError:
@@ -187,31 +217,43 @@ class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
 
     @t.override
     async def _connect(self) -> Connection:
-        # without pool arguments, connect gives a connection, not a pooled one
-        connection = t.cast(
-            Connection,
-            await mysql.connector.aio.connect(
-                host=self._get_host(),
-                port=self._get_port(),
-                user=self._get_user(),
-                password=self._get_password(),
-                database=self._get_database(),
-                connection_timeout=self._get_timeout(),
-                autocommit=True,
-                consume_results=True,
-            ),
+        timeout = self._get_timeout()
+        connection = MySQLConnection(
+            host=self._get_host(),
+            port=self._get_port(),
+            user=self._get_user(),
+            password=self._get_password(),
+            database=self._get_database(),
+            connection_timeout=t.cast(int, timeout),  # any seconds do
+            autocommit=True,
+            consume_results=True,
         )
         lock = self._get_lock_timeout()
         try:
-            async with await connection.cursor() as cursor:
-                # innodb waits for a lock of a row, lock_wait_timeout for one
-                # of a table, a year by default
-                await cursor.execute(
-                    "SET SESSION innodb_lock_wait_timeout = %s,"
-                    " lock_wait_timeout = %s",
-                    (lock, lock),
-                )
+            # connection_timeout is that of the socket alone: a server may take
+            # the connection, then say nothing
+            async with asyncio.timeout(timeout):
+                await connection.connect()
+                async with await connection.cursor() as cursor:
+                    # innodb waits for a lock of a row, lock_wait_timeout for
+                    # one of a table, a year by default
+                    await cursor.execute(
+                        "SET SESSION innodb_lock_wait_timeout = %s,"
+                        " lock_wait_timeout = %s",
+                        (lock, lock),
+                    )
         except BaseException:
-            await connection.close()
+            await connection.shutdown()
             raise
         return connection
+
+
+def is_answer(error: BaseException) -> bool:
+    """
+    Internal: whether an error is an answer of the server, its connection
+    good for another command. The connector numbers its own errors -1 and from
+    2000 to 2999.
+    """
+    if not isinstance(error, errors.Error) or error.errno in CLOSING:
+        return False
+    return error.errno >= 1000 and not 2000 <= error.errno < 3000

@@ -132,9 +132,14 @@ What is of MySQL:
 - The rows of `fetch_all` are read from the socket as they come; a block left
   early reads the rest off it, since a connection of MySQL reads one result
   at a time.
-- A statement cancelled leaves its connection in the middle of a reply: the
+- A command cancelled, by a timeout too, leaves its connection in the middle
+  of a reply: the block takes no other statement, `SqlTransientError`, the
   connection is closed, the server rolls its transaction back, and another
-  opens when next needed.
+  opens when next needed. A `COMMIT` cancelled is most often done all the same.
+- A connection the server closed, restarted, by a `KILL` or as idle for
+  `wait_timeout`, is found by the transaction that takes it, which fails with
+  `SqlTransientError`; it is replaced then, so another try passes, one for
+  each connection of the pool after a restart.
 - `tx.connection` is the `MySQLConnectionAbstract` of `mysql.connector.aio`.
 
 ### Configs
@@ -151,7 +156,7 @@ Set as environment variables with the prefix of the project
 | `MYSQL_DEFAULT_USER` | `root` | the user to log in as |
 | `MYSQL_DEFAULT_PASSWORD` | | its password, hidden in the listings |
 | `MYSQL_DEFAULT_DATABASE` | | the database to use; empty, none |
-| `MYSQL_DEFAULT_TIMEOUT` | `10.0` | the seconds to wait to connect |
+| `MYSQL_DEFAULT_TIMEOUT` | `10.0` | the seconds to wait to connect, the greeting of the server too |
 | `MYSQL_DEFAULT_LOCK_TIMEOUT` | `50` | the whole seconds to wait for a lock |
 | `MYSQL_DEFAULT_POOL_SIZE` | `5` | the connections of the pool |
 
