@@ -12,12 +12,14 @@ import re
 import typing as t
 import unittest
 from collections.abc import AsyncIterator
+from unittest import mock
 
 import mysql.connector.aio
 from ingot_sql.project import SqlProject
 from ingot_sql.sql import (
     BoundStatement,
     SqlDatabaseError,
+    SqlIntegrityError,
     SqlTransientError,
     Statement,
 )
@@ -74,6 +76,97 @@ class MysqlDatabaseTestCase(SqlDatabaseContract, ProjectTestCase):
                 yield
         finally:
             await other.close()
+
+    async def test_a_deadlock_caught_leaves_nothing_to_commit(self) -> None:
+        barrier = asyncio.Barrier(2)
+        quote = self.db.queries.quote_name
+        update = f"UPDATE {quote(self._table)} SET age = 1 WHERE name = "
+        async with self.db.transaction() as tx:
+            await self._add(tx, "al", 30)
+            await self._add(tx, "bo", 30)
+
+        async def lock(first: str, second: str) -> None:
+            async with self.db.transaction() as tx:
+                await self._add(tx, f"of {first}", 30)
+                await tx.execute(BoundStatement[Mysql](text=f"{update}'{first}'"))
+                await barrier.wait()
+                with contextlib.suppress(SqlTransientError):
+                    await tx.execute(BoundStatement[Mysql](text=f"{update}'{second}'"))
+                    return
+                # out of its transaction, it would be written alone
+                with contextlib.suppress(SqlTransientError):
+                    await self._add(tx, f"after {first}", 30)
+
+        ended = await asyncio.gather(
+            lock("al", "bo"), lock("bo", "al"), return_exceptions=True
+        )
+        refused = [error for error in ended if error is not None]
+        self.assertEqual([type(error) for error in refused], [SqlTransientError])
+        self.assertEqual(t.cast(SqlTransientError, refused[0]).code, "1213")
+        kept = "of al" if ended[0] is None else "of bo"
+        self.assertCountEqual(await self._get_names(), ["al", "bo", kept])
+
+    async def test_an_error_after_a_table_made_in_the_block_is_no_rollback(
+        self,
+    ) -> None:
+        # MySQL commits what came before a DDL: from it on, no transaction
+        made = BoundStatement[Mysql](text="CREATE TABLE ingot_mysql_made (n INT)")
+        drop = BoundStatement[Mysql](text="DROP TABLE IF EXISTS ingot_mysql_made")
+        self.addAsyncCleanup(self._run, drop)
+        async with self.db.transaction() as tx:
+            await tx.execute(made)
+            await self._add(tx, "al", 30)
+            with contextlib.suppress(SqlIntegrityError):
+                await self._add(tx, "al", 30)
+            await self._add(tx, "bo", 30)
+        self.assertCountEqual(await self._get_names(), ["al", "bo"])
+
+    async def test_a_procedure_is_read_to_its_last_reply(self) -> None:
+        drop = BoundStatement[Mysql](text="DROP PROCEDURE IF EXISTS ingot_mysql_five")
+        make = BoundStatement[Mysql](
+            text="CREATE PROCEDURE ingot_mysql_five() SELECT 5"
+        )
+        call = BoundStatement[Mysql](text="CALL ingot_mysql_five()")
+        await self._run(drop)
+        await self._run(make)
+        self.addAsyncCleanup(self._run, drop)
+        async with self.db.transaction() as tx:
+            await tx.execute(call)
+            self.assertEqual(await tx.fetch_one(ONE), (1,))
+            self.assertEqual(await tx.fetch_one(call), (5,))
+            self.assertEqual(await tx.fetch_one(ONE), (1,))
+            async with tx.fetch_all(call) as rows:
+                self.assertEqual([row async for row in rows], [(5,)])
+            self.assertEqual(await tx.fetch_one(ONE), (1,))
+            await self._add(tx, "al", 30)
+        self.assertEqual(await self._get_names(), ["al"])
+
+    async def test_a_ping_after_an_error_that_fails_does_not_hide_it(self) -> None:
+        async with self.db.transaction() as tx:
+            await self._add(tx, "al", 30)
+        for failure, kind in (
+            (mysql.connector.errors.OperationalError(errno=2013), SqlIntegrityError),
+            (asyncio.CancelledError(), asyncio.CancelledError),
+        ):
+            with self.subTest(kind.__name__):
+                with self.assertRaises(kind):
+                    async with self.db.transaction() as tx:
+                        cut = tx.connection
+                        with mock.patch.object(cut, "ping", side_effect=failure):
+                            await self._add(tx, "al", 30)
+                # its reply may be on the way still: closed, not given back
+                async with self.db.transaction() as one, self.db.transaction() as two:
+                    self.assertNotIn(cut, (one.connection, two.connection))
+                    for tx in (one, two):
+                        self.assertEqual(await tx.fetch_one(ONE), (1,))
+
+    async def test_an_error_caught_keeps_the_rest_of_the_transaction(self) -> None:
+        async with self.db.transaction() as tx:
+            await self._add(tx, "al", 30)
+            with contextlib.suppress(SqlIntegrityError):
+                await self._add(tx, "al", 30)
+            await self._add(tx, "bo", 30)
+        self.assertCountEqual(await self._get_names(), ["al", "bo"])
 
     async def test_a_lock_is_waited_for_as_configured(self) -> None:
         # of a row, then of a table
