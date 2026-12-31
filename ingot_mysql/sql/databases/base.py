@@ -61,11 +61,14 @@ class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
     queries = Slot(MysqlQueriesUnit)
 
     _broken: set[int]
+    # by the id of a connection, the error that rolled its transaction back
+    _undone: dict[int, errors.Error]
 
     @t.override
     def __init__(self) -> None:
         super().__init__()
         self._broken = set()
+        self._undone = {}
 
     @t.override
     def __repr__(self) -> str:
@@ -122,6 +125,9 @@ class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
         """
         if id(connection) in self._broken:
             raise errors.OperationalError(errno=2013)
+        if id(connection) in self._undone:
+            # it would be written alone, out of the transaction
+            raise self._undone[id(connection)]
         try:
             yield
         except GeneratorExit:  # rows left unread: the cursor has read them off
@@ -137,14 +143,37 @@ class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
         # of them read off it when the cursor closes
         with self._breaking(connection):
             cursor = await connection.cursor(buffered=False)
+            # none after a DDL, which commits what came before it
+            was_open = connection.in_transaction
             try:
-                with self._breaking(connection):
-                    yield cursor
-            finally:
-                # in the middle of a reply, to read on fails, and its error
-                # would hide the cancellation
-                if id(connection) not in self._broken:
-                    await cursor.close()
+                try:
+                    with self._breaking(connection):
+                        yield cursor
+                finally:
+                    # in the middle of a reply, to read on fails, and its error
+                    # would hide the cancellation
+                    if id(connection) not in self._broken:
+                        # a CALL has more replies than its rows, close() reads one
+                        while await cursor.nextset():
+                            pass
+                        await cursor.close()
+            except errors.Error as error:
+                if was_open:
+                    await self._check_transaction(connection, error)
+                raise
+
+    async def _check_transaction(
+        self, connection: Connection, error: errors.Error
+    ) -> None:
+        """
+        Whether the error of a statement rolled its whole transaction back, as
+        a deadlock does: a COMMIT would then succeed with nothing to commit.
+        """
+        # an error tells no state of the transaction, the answer to a ping does
+        with contextlib.suppress(errors.Error, OSError), self._breaking(connection):
+            await connection.ping()
+            if not connection.in_transaction:
+                self._undone[id(connection)] = error
 
     @t.override
     async def _close(self, connection: Connection) -> None:
@@ -168,6 +197,7 @@ class MysqlDatabase(BaseSqlDatabase[Connection, Mysql]):
 
     @t.override
     async def _rollback(self, connection: Connection) -> None:
+        self._undone.pop(id(connection), None)
         if id(connection) not in self._broken:
             with self._breaking(connection):
                 await connection.rollback()

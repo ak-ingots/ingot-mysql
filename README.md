@@ -129,6 +129,12 @@ What is of MySQL:
 - A lock held by another connection is waited for `MYSQL_DEFAULT_LOCK_TIMEOUT`
   whole seconds, of a row (`innodb_lock_wait_timeout`) or of a table
   (`lock_wait_timeout`), then `SqlTransientError`.
+- A deadlock rolls the whole transaction back. Caught within the block, its
+  `SqlTransientError` is raised again by the next statement and by the commit:
+  nothing of the block is written. Run on `tx.connection`, or handled within a
+  procedure, a deadlock is not seen: the rows before it are lost.
+- A DDL, `CREATE TABLE`, `ALTER TABLE`, commits what came before it in the block,
+  even when it fails, and each statement after it is committed by itself.
 - The rows of `fetch_all` are read from the socket as they come; a block left
   early reads the rest off it, since a connection of MySQL reads one result
   at a time.
