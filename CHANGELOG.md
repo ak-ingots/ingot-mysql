@@ -5,6 +5,14 @@ are the previous implementation.
 
 <!-- towncrier release notes start -->
 
+## [0.11.0] - 2026-12-31
+### Changed
+- Moved on to ingots 0.43 and ingot-sql 0.18.
+
+### Fixed
+- A `CALL` of a procedure that selects is read to its last reply: the statements after it read the reply of the one before, and what they wrote could be lost in silence.
+- A transaction whose block caught a deadlock raises its `SqlTransientError` again, by the next statement and at the commit: MySQL rolled it back in silence.
+
 ## [0.10.0] - 2026-12-26
 ### Changed
 - **Breaking:** on ingot-sql 0.17, whose statements it takes ([changelog](https://github.com/ak-ingots/ingot-sql/blob/main/CHANGELOG.md)): a text made once and bound to the values of each call.
